@@ -131,7 +131,10 @@ function normalizeGithubBlobUrl(url: URL): URL {
   );
 }
 
-async function resolvePublicAddresses(hostname: string): Promise<ResolvedAddress[]> {
+async function resolvePublicAddresses(
+  hostname: string,
+  deadline: number,
+): Promise<ResolvedAddress[]> {
   const cleanHostname = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (
     cleanHostname === "localhost" ||
@@ -143,9 +146,33 @@ async function resolvePublicAddresses(hostname: string): Promise<ResolvedAddress
   }
 
   const family = isIP(cleanHostname);
-  const addresses = family
-    ? [{ address: cleanHostname, family }]
-    : await lookup(cleanHostname, { all: true, verbatim: true });
+  let addresses: ResolvedAddress[];
+  if (family) {
+    addresses = [{ address: cleanHostname, family }];
+  } else {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error("Remote DNS resolution exceeded the 6 second timeout.");
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      addresses = await Promise.race([
+        lookup(cleanHostname, { all: true, verbatim: true }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error("Remote DNS resolution exceeded the 6 second timeout."),
+              ),
+            remainingMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   if (
     addresses.length === 0 ||
@@ -160,6 +187,7 @@ async function resolvePublicAddresses(hostname: string): Promise<ResolvedAddress
 function downloadPinnedHttps(
   url: URL,
   addresses: ResolvedAddress[],
+  timeoutMs: number,
 ): Promise<DownloadResponse> {
   const address = addresses[0];
   const cleanHostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -210,9 +238,10 @@ function downloadPinnedHttps(
       },
     );
 
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+    const timeout = setTimeout(() => {
       req.destroy(new Error("Remote download exceeded the 6 second timeout."));
-    });
+    }, timeoutMs);
+    req.on("close", () => clearTimeout(timeout));
     req.on("error", reject);
     req.end();
   });
@@ -272,8 +301,13 @@ export async function POST(request: Request): Promise<Response> {
 
   url = normalizeGithubBlobUrl(url);
   try {
-    const addresses = await resolvePublicAddresses(url.hostname);
-    const result = await downloadPinnedHttps(url, addresses);
+    const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+    const addresses = await resolvePublicAddresses(url.hostname, deadline);
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error("Remote download exceeded the 6 second timeout.");
+    }
+    const result = await downloadPinnedHttps(url, addresses, remainingMs);
 
     if (result.statusCode >= 300 && result.statusCode < 400) {
       return Response.json(
