@@ -232,10 +232,11 @@ export function scanAgentArtifact(rawInput: string): ScanResult {
       );
     }
 
+    const sanitizedLine = decodedTags
+      ? `${visibleLine}${visibleLine ? " " : ""}${decodedTags}`
+      : visibleLine;
     sanitizedLines.push(
-      maliciousDirective
-        ? commentOut(visibleLine)
-        : visibleLine,
+      maliciousDirective ? commentOut(sanitizedLine) : sanitizedLine,
     );
   });
 

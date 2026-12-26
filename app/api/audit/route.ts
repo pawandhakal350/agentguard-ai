@@ -16,7 +16,7 @@ function offlineVerdict(
     return "Static analysis found no known hidden characters, encoded commands, credential-exfiltration markers, or prompt overrides. Gemini is unavailable, so this is a deterministic local verdict; review the artifact before granting it permissions.";
   }
 
-  return `Static analysis flagged ${findingCount} security finding(s), and the artifact is rated ${verdict.toLowerCase()}. Keep it disabled until the flagged lines have been reviewed and the unsafe content removed.`;
+  return `Static analysis flagged ${findingCount} security finding(s), and the artifact is rated ${verdict.toLowerCase()}. Keep it disabled until the flagged lines have been reviewed and the unsafe content removed. Gemini is unavailable, so this recommendation is based on deterministic local analysis.`;
 }
 
 function getGeminiText(payload: unknown): string | undefined {
